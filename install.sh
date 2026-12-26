@@ -377,6 +377,12 @@ def get_width():
         cols = 80
     return max(44, min(cols - 1 if cols > 44 else cols, 106))
 
+def get_height():
+    try:
+        return shutil.get_terminal_size().lines
+    except Exception:
+        return 24
+
 W = get_width()
 TWO_COL = W >= 68
 
@@ -654,6 +660,37 @@ def print_row_2col(left, right, color=C_BDR, double=True, sep=True):
         s2 = r_fit + (" " * max(0, c2 - vis_len(r_fit)))
         print(f"{color}{b}{RST}{s1}{s2}{color}{b}{RST}")
 
+def print_row_3col(c1_txt, c2_txt, c3_txt, color=C_BDR, double=False, sep=True):
+    b = "║" if double else "│"
+    if W < 74:
+        print_row_2col(c1_txt, c2_txt, color, double, sep)
+        if c3_txt.strip():
+            print_row_1col(c3_txt, color, double)
+        return
+    inner = W - 2
+    if sep:
+        c1 = (inner - 2) // 3
+        c2 = (inner - 2) // 3
+        c3 = (inner - 2) - c1 - c2
+        f1 = fit_text(c1_txt, c1 - 1)
+        f2 = fit_text(c2_txt, c2 - 1)
+        f3 = fit_text(c3_txt, c3 - 1)
+        s1 = f1 + (" " * max(0, c1 - vis_len(f1)))
+        s2 = f2 + (" " * max(0, c2 - vis_len(f2)))
+        s3 = f3 + (" " * max(0, c3 - vis_len(f3)))
+        print(f"{color}{b}{RST}{s1}{C_DIV}│{RST}{s2}{C_DIV}│{RST}{s3}{color}{b}{RST}")
+    else:
+        c1 = inner // 3
+        c2 = inner // 3
+        c3 = inner - c1 - c2
+        f1 = fit_text(c1_txt, c1 - 1)
+        f2 = fit_text(c2_txt, c2 - 1)
+        f3 = fit_text(c3_txt, c3 - 1)
+        s1 = f1 + (" " * max(0, c1 - vis_len(f1)))
+        s2 = f2 + (" " * max(0, c2 - vis_len(f2)))
+        s3 = f3 + (" " * max(0, c3 - vis_len(f3)))
+        print(f"{color}{b}{RST}{s1}{s2}{s3}{color}{b}{RST}")
+
 def draw_header(tele):
     box_top(color=C_ACC)
     logo = [
@@ -850,14 +887,36 @@ if MODE in ("full", "sub_multiplexacion", "sub_mas_opciones"):
     active_list = [s for s in services if s["active"]]
     box_top(f"{C_SEC}PUERTOS Y SERVICIOS ACTIVOS ({len(active_list)}/{len(services)}){RST}", color=C_SEC)
     if active_list:
-        for i in range(0, len(active_list), 2):
-            s1 = active_list[i]
-            col1 = f"  {C_GREEN}●{RST} {C_WHITE}{s1['name']:<8}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s1['ports'], 16)}{RST}"
-            col2 = ""
-            if i + 1 < len(active_list):
-                s2 = active_list[i + 1]
-                col2 = f"  {C_GREEN}●{RST} {C_WHITE}{s2['name']:<8}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s2['ports'], 16)}{RST}"
-            print_row_2col(col1, col2, color=C_SEC, double=False, sep=True)
+        term_h = get_height()
+        fixed_h = 25 if W < 60 else 30
+        avail_rows = max(2, term_h - fixed_h)
+        rows_2col = (len(active_list) + 1) // 2
+        use_3col = (W >= 74) and (len(active_list) > 6 or (len(active_list) >= 5 and rows_2col > avail_rows))
+
+        if use_3col:
+            col_w = (W - 4) // 3
+            port_budget = max(6, col_w - 15)
+            for i in range(0, len(active_list), 3):
+                s1 = active_list[i]
+                col1 = f" {C_GREEN}●{RST} {C_WHITE}{s1['name']:<7}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s1['ports'], port_budget)}{RST}"
+                col2 = ""
+                col3 = ""
+                if i + 1 < len(active_list):
+                    s2 = active_list[i + 1]
+                    col2 = f" {C_GREEN}●{RST} {C_WHITE}{s2['name']:<7}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s2['ports'], port_budget)}{RST}"
+                if i + 2 < len(active_list):
+                    s3 = active_list[i + 2]
+                    col3 = f" {C_GREEN}●{RST} {C_WHITE}{s3['name']:<7}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s3['ports'], port_budget)}{RST}"
+                print_row_3col(col1, col2, col3, color=C_SEC, double=False, sep=True)
+        else:
+            for i in range(0, len(active_list), 2):
+                s1 = active_list[i]
+                col1 = f"  {C_GREEN}●{RST} {C_WHITE}{s1['name']:<8}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s1['ports'], 16)}{RST}"
+                col2 = ""
+                if i + 1 < len(active_list):
+                    s2 = active_list[i + 1]
+                    col2 = f"  {C_GREEN}●{RST} {C_WHITE}{s2['name']:<8}{RST} {C_DIV}▸{RST} {C_PRI}{trunc(s2['ports'], 16)}{RST}"
+                print_row_2col(col1, col2, color=C_SEC, double=False, sep=True)
     else:
         print_row_1col(f"  {C_YELLOW}⚠ Ningún servicio proxy/túnel activo detectado.{RST}", color=C_SEC, double=False)
     box_bot(color=C_SEC, double=False)
