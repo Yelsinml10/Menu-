@@ -488,6 +488,7 @@ def scan_services():
     ss_all = run_cmd("ss -tulpn")
     ps_all = run_cmd("ps -eo pid,rss,args")
     sysd_out = run_cmd("systemctl list-units --type=service --state=running --no-pager --no-legend")
+    hcr_sysd_ports = {int(m) for m in re.findall(r"mi-hcr@(\d+)\.service", sysd_out)}
 
     listening_all = set()
     for line in ss_all.splitlines():
@@ -565,6 +566,7 @@ def scan_services():
         {"key": "slowdns", "svc": "slowdns",      "name": "SlowDNS", "full": "SlowDNS / DNSTT",       "sysd": ["slowdns", "dns-server"], "proc": ["dns-server", "slowdns", "dnstt"], "ports": lambda: ss_ports(["dns-server", "slowdns", "dnstt", "server-dns"]), "default": "53"},
         {"key": "ssl",     "svc": "stunnel4",     "name": "SSL/TLS", "full": "Stunnel SSL/TLS",       "sysd": ["stunnel4", "stunnel"], "proc": ["stunnel"], "ports": lambda: ss_ports(["stunnel", "stunnel4"]), "default": "ON"},
         {"key": "ssh",     "svc": "ssh",          "name": "SSH",     "full": "OpenSSH Server",        "sysd": ["sshd", "ssh"], "proc": ["sshd"], "ports": lambda: ss_ports(["sshd"], exclude_keys=["python", "vpn-proxy", "ssh-go", "socks", "rust"]), "default": "22"},
+        {"key": "hcr",     "svc": "hcr",          "name": "HCR",     "full": "HCR Multi-Puerto",      "sysd": ["mi-hcr"], "proc": ["hcr-server"], "ports": lambda: ss_ports(["hcr-server"]) or hcr_sysd_ports, "default": ""},
     ]
 
     results = []
@@ -574,8 +576,10 @@ def scan_services():
         p_set = s["ports"]()
         if s["key"] == "rust" and p_set:
             is_up = True
+        if s["key"] == "hcr" and (p_set or hcr_sysd_ports):
+            is_up = True
         p_str = ",".join(map(str, sorted(p_set))) if p_set else s["default"]
-        if s["key"] in ("caddy", "nginx", "v2ray", "xray", "sshgo", "udp", "badvpn", "python") and not p_str:
+        if s["key"] in ("caddy", "nginx", "v2ray", "xray", "sshgo", "udp", "badvpn", "python", "hcr") and not p_str:
             is_up = False
         results.append({
             "key": s["key"], "svc": s["svc"], "name": s["name"], "full": s["full"],
@@ -901,6 +905,7 @@ elif MODE == "sub_mas_opciones":
         f"  {C_SEC}[04]{RST} {C_SEC}◈{RST} {C_WHITE}Cambiar Tema Visual del Panel{RST} {C_MUTED}(Actual: {THEME.upper()}){RST}",
         f"  {C_ACC}[05]{RST} {C_ACC}◈{RST} {C_WHITE}Actualizar Ariadny Panel desde GitHub{RST}",
         f"  {C_GREEN}[06]{RST} {C_GREEN}◈{RST} {C_WHITE}Liberar Caché RAM & Limpiar Logs{RST}",
+        f"  {C_PRI}[07]{RST} {C_PRI}◈{RST} {C_WHITE}HCR Multi-Puerto{RST} {C_MUTED}(Relay & Panel HCR){RST}",
         f"  {C_RED}[00]{RST} {C_RED}◂ Volver al Menú Principal{RST}"
     ]
     for it in items:
@@ -1058,7 +1063,7 @@ create_config_backup() {
     ts=$(date '+%Y%m%d_%H%M%S')
     archive="$BACKUP_DIR/ariadny_backup_${ts}.tar.gz"
     local targets=()
-    for dir in /etc/ariadny /etc/caddy /etc/nginx /etc/xray /usr/local/etc/xray /etc/v2ray /usr/local/etc/v2ray /etc/stunnel /etc/udp /etc/udp-custom /etc/hysteria /etc/zivpn /opt/vpn-proxy /etc/ssh/sshd_config /root/socks_config.json; do
+    for dir in /etc/ariadny /etc/caddy /etc/nginx /etc/xray /usr/local/etc/xray /etc/v2ray /usr/local/etc/v2ray /etc/stunnel /etc/udp /etc/udp-custom /etc/hysteria /etc/zivpn /opt/vpn-proxy /opt/mi-hcr/config.env /etc/ssh/sshd_config /root/socks_config.json; do
         [[ -e "$dir" ]] && targets+=("$dir")
     done
 
@@ -1211,10 +1216,23 @@ ssl_menu() {
     pause_screen
 }
 
+hcr_menu() {
+    prepare_for_external_script
+    if [[ -x /usr/local/bin/HCR ]]; then
+        /usr/local/bin/HCR
+    elif [[ -x /usr/local/bin/hcr ]]; then
+        /usr/local/bin/hcr
+    else
+        panel_header "INSTALANDO HCR MULTI-PUERTO DESDE GITHUB" "◈"
+        execute_script "hcr.sh" "Hcr.sh" "install-hcr.sh"
+        pause_screen
+    fi
+}
+
 mas_opciones_menu() {
     while true; do
         render_ui "sub_mas_opciones"
-        printf "\n  \033[1;38;2;0;245;212m❯\033[0m \033[1;37mSelecciona una opción \033[38;2;120;130;150m[0-6]\033[1;37m: \033[0m"
+        printf "\n  \033[1;38;2;0;245;212m❯\033[0m \033[1;37mSelecciona una opción \033[38;2;120;130;150m[0-7]\033[1;37m: \033[0m"
         local sub_op
         read -r sub_op
         sub_op=$(echo "$sub_op" | tr -d '\r\n\t ')
@@ -1242,6 +1260,7 @@ mas_opciones_menu() {
                 info "Caché RAM liberada, IP refrescada y logs limpios."
                 pause_screen
                 ;;
+            7|07) hcr_menu ;;
             0|00) break ;;
             *) warn "Opción inválida."; sleep 0.8 ;;
         esac
@@ -1312,13 +1331,21 @@ status_menu() {
         svc_opt=$(echo "$svc_opt" | tr -d '\r\n\t ')
         [[ -z "$svc_opt" || "$svc_opt" == "0" || "$svc_opt" == "00" ]] && break
 
-        local svc_map=("" "caddy" "nginx" "v2ray" "xray" "vpn-proxy" "udp-custom" "badvpn" "socks-rust" "python-proxy" "slowdns" "stunnel4" "ssh")
+        local svc_map=("" "caddy" "nginx" "v2ray" "xray" "vpn-proxy" "udp-custom" "badvpn" "socks-rust" "python-proxy" "slowdns" "stunnel4" "ssh" "hcr")
         if [[ "$svc_opt" =~ ^[0-9]+$ ]]; then
             local idx=$((10#$svc_opt))
-            if (( idx >= 1 && idx <= 12 )); then
+            if (( idx >= 1 && idx <= 13 )); then
                 local target="${svc_map[$idx]}"
                 printf "\n"
-                run_with_spinner "Reiniciando servicio $target..." systemctl restart "$target"
+                if [[ "$target" == "hcr" ]]; then
+                    if [[ -x /usr/local/bin/hcr ]]; then
+                        run_with_spinner "Reiniciando puertos HCR activos..." /usr/local/bin/hcr restart
+                    else
+                        run_with_spinner "Reiniciando servicio HCR..." bash -c "systemctl restart 'mi-hcr@*.service'"
+                    fi
+                else
+                    run_with_spinner "Reiniciando servicio $target..." systemctl restart "$target"
+                fi
                 sleep 0.8
                 continue
             fi
